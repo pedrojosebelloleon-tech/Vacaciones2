@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vacaciones Pro v26 - Domingos Laborables</title>
+    <style>
+        :root {
+            --primary: #2563eb; --bg: #f1f5f9; --white: #ffffff;
+            --text: #1e293b; --danger: #ef4444; --success: #22c55e;
+            --warning: #f59e0b; --gray: #64748b; --blocked: #e2e8f0; --holiday: #ffedd5; --holiday-text: #9a3412;
+        }
+        body { font-family: 'Segoe UI', sans-serif; background-color: var(--bg); margin: 0; display: flex; justify-content: center; align-items: center; min-height: 100vh; color: var(--text); }
+        .card { background: var(--white); padding: 1.5rem; border-radius: 15px; box-shadow: 0 10px 30px rgba(0,0,0,0.1); width: 95%; max-width: 500px; text-align: center; position: relative; }
+        .hidden { display: none !important; }
+        
+        .loading-overlay { position: absolute; top:0; left:0; width:100%; height:100%; background: rgba(255,255,255,0.9); display:flex; flex-direction:column; justify-content:center; align-items:center; border-radius:15px; z-index:1000; }
+        .spinner { border: 4px solid #f3f3f3; border-top: 4px solid var(--primary); border-radius: 50%; width: 30px; height: 30px; animation: spin 1s linear infinite; margin-bottom: 10px; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        input, button { width: 100%; padding: 12px; margin: 8px 0; border: 1px solid #e2e8f0; border-radius: 8px; box-sizing: border-box; font-size: 1rem; }
+        button { background: var(--primary); color: white; font-weight: bold; border: none; cursor: pointer; }
+        .btn-logout { background: #fee2e2 !important; color: #b91c1c !important; border: 1px solid #fecaca !important; margin-top: 15px !important; }
+        
+        .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
+        .day { padding: 10px 0; background: #f8fafc; border-radius: 8px; cursor: pointer; font-size: 0.85rem; border: 1px solid #edf2f7; position: relative; }
+        
+        /* BLOQUEOS: Solo Sábados y Festivos */
+        .day.holiday { background: var(--holiday) !important; color: var(--holiday-text) !important; border: 1px solid #fed7aa !important; pointer-events: none !important; }
+        .day.blocked { background: var(--blocked) !important; color: #94a3b8 !important; pointer-events: none !important; }
+        .day.past { color: #cbd5e1; opacity: 0.6; pointer-events: none; }
+        
+        .day.pending { background: var(--warning) !important; color: white !important; }
+        .day.approved { background: var(--success) !important; color: white !important; }
+        .day.rejected { background: var(--danger) !important; color: white !important; }
+        .day.selected { border: 2px solid var(--primary) !important; background: #eff6ff; }
+        
+        .day-name { font-weight: bold; font-size: 0.7rem; color: var(--gray); text-transform: uppercase; padding-bottom: 5px; }
+        .empty { background: transparent; border: none; cursor: default; }
+
+        .cal-nav { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; background: #f8fafc; padding: 8px; border-radius: 10px; }
+        .cal-nav button { width: auto; padding: 5px 15px; margin: 0; background: var(--gray); }
+
+        .user-row { display: flex; align-items: center; background: #fff; border: 1px solid #e2e8f0; padding: 12px; border-radius: 10px; margin-bottom: 8px; cursor: pointer; font-weight: 600; }
+        .dot-pending { width: 8px; height: 8px; background: var(--warning); border-radius: 50%; display: inline-block; margin-right: 8px; }
+    </style>
+</head>
+<body>
+
+    <div id="loading" class="loading-overlay hidden">
+        <div class="spinner"></div>
+        <span id="loading-text">Cargando...</span>
+    </div>
+
+    <div id="view-login" class="card">
+        <h2>Control Vacaciones</h2>
+        <input type="text" id="login-user" placeholder="Usuario">
+        <input type="password" id="login-pass" placeholder="Contraseña">
+        <button onclick="intentarLogin()">Entrar</button>
+    </div>
+
+    <div id="view-admin-list" class="card hidden">
+        <div style="display:flex; gap:5px; margin-bottom:15px">
+            <button style="background:var(--gray); font-size:0.75rem" onclick="mostrarVista('view-admin-users')">👥 PERSONAL</button>
+            <button style="background:var(--gray); font-size:0.75rem" onclick="abrirFestivos()">📅 FESTIVOS</button>
+        </div>
+        <div id="list-container"></div>
+        <button class="btn-logout" onclick="cerrarSesion()">CERRAR SESIÓN</button>
+    </div>
+
+    <div id="view-admin-users" class="card hidden">
+        <h3>Operarios y Cupos</h3>
+        <div id="manage-users-list"></div>
+        <div style="display:flex; gap:5px; margin-top:15px">
+            <input type="text" id="new-user-name" placeholder="Nombre">
+            <button style="width:80px; background:var(--success)" onclick="agregarUsuario()">+</button>
+        </div>
+        <button onclick="irALista()" style="background:var(--gray); margin-top:10px">Volver</button>
+    </div>
+
+    <div id="view-calendar" class="card hidden">
+        <h3 id="cal-title">...</h3>
+        
+        <div id="op-stats-box" class="hidden" style="background:#e0f2fe; padding:10px; border-radius:8px; margin-bottom:10px;">
+            <div style="font-size:0.7rem; color:#0369a1; font-weight:bold">DÍAS DISPONIBLES: <span id="dias-count" style="font-size:1.2rem">0</span></div>
+        </div>
+
+        <div class="cal-nav">
+            <button onclick="cambiarMes(-1)">◀</button>
+            <span id="mes-nombre" style="font-weight:bold; text-transform:capitalize"></span>
+            <button onclick="cambiarMes(1)">▶</button>
+        </div>
+
+        <div id="main-grid" class="grid"></div>
+
+        <div id="admin-actions" class="hidden" style="margin-top:15px; display:flex; gap:10px">
+            <button style="background:var(--success)" onclick="decidir('approved')">Aprobar</button>
+            <button style="background:var(--danger)" onclick="decidir('rejected')">Rechazar</button>
+        </div>
+
+        <button id="btn-save-festivos" class="hidden" onclick="guardarFestivosCloud()" style="background:var(--success); margin-top:15px">💾 GUARDAR FESTIVOS</button>
+        <button id="btn-send" class="hidden" onclick="enviarSolicitud()" style="background:var(--warning); margin-top:15px">Enviar Solicitud</button>
+        <button id="btn-back-admin" class="hidden" onclick="irALista()" style="background:var(--gray); margin-top:15px">Volver</button>
+        <button id="logout-btn-2" class="hidden btn-logout" onclick="cerrarSesion()">CERRAR SESIÓN</button>
+    </div>
+
+    <script>
+        const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbwlqpcacAgNsHb97ESzwAJmpbuIaF6xkJhRv_JYAXldXuZuG4aSQnJO8r27jtsx4beC/exec";
+
+        let dbRoles = {}, dbPass = {}, dbVaca = {}, dbCupos = {}, dbFestivos = {};
+        let state = { user: "", rol: "", targetOp: "", month: new Date(), mode: "normal" };
+        let selections = [];
+
+        function getF(dateObj) {
+            return `${dateObj.getFullYear()}-${dateObj.getMonth() + 1}-${dateObj.getDate()}`;
+        }
+
+        async function cloudFetch() {
+            toggleLoading(true, "Actualizando...");
+            try {
+                const r = await fetch(WEB_APP_URL);
+                const d = await r.json();
+                dbRoles = d.roles; dbPass = d.pass; dbVaca = d.dbVaca; dbCupos = d.cupos; 
+                dbFestivos = {};
+                for (let k in d.dbFestivos) {
+                    let date = new Date(k);
+                    if (!isNaN(date)) dbFestivos[getF(date)] = true;
+                }
+                dbRoles["admin"] = "admin";
+            } catch (e) { alert("Error de conexión"); }
+            toggleLoading(false);
+        }
+
+        async function cloudSave() {
+            toggleLoading(true, "Guardando...");
+            const payload = { type: "SAVE_ALL", roles: dbRoles, pass: dbPass, dbVaca: dbVaca, cupos: dbCupos, dbFestivos: dbFestivos };
+            try { await fetch(WEB_APP_URL, { method: 'POST', body: JSON.stringify(payload) }); } catch (e) {} 
+            setTimeout(() => toggleLoading(false), 500);
+        }
+
+        async function intentarLogin() {
+            await cloudFetch();
+            const u = document.getElementById('login-user').value.trim().toLowerCase();
+            const p = document.getElementById('login-pass').value;
+            if (u === "admin" && String(p) === String(dbPass["admin"])) {
+                state.user = "admin"; state.rol = "admin"; irALista();
+            } else if (dbRoles[u] && String(p) === String(dbPass[u])) {
+                state.user = u; state.rol = "operario"; abrirCalendarioOp();
+            } else { alert("Acceso denegado."); }
+        }
+
+        function cerrarSesion() {
+            state = { user: "", rol: "", targetOp: "", month: new Date(), mode: "normal" };
+            selections = [];
+            document.getElementById('login-user').value = "";
+            document.getElementById('login-pass').value = "";
+            document.querySelectorAll('.card').forEach(c => c.classList.add('hidden'));
+            document.getElementById('view-login').classList.remove('hidden');
+        }
+
+        function mostrarVista(id) {
+            document.querySelectorAll('.card').forEach(c => c.classList.add('hidden'));
+            document.getElementById(id).classList.remove('hidden');
+            renderizar();
+        }
+
+        function irALista() { state.mode = "normal"; selections = []; mostrarVista('view-admin-list'); renderAdminList(); }
+        
+        function abrirCalendarioOp() {
+            state.mode = "normal"; state.targetOp = state.user; selections = [];
+            document.getElementById('cal-title').innerText = "Mis Vacaciones";
+            document.getElementById('op-stats-box').classList.remove('hidden');
+            document.getElementById('logout-btn-2').classList.remove('hidden');
+            document.getElementById('btn-back-admin').classList.add('hidden');
+            mostrarVista('view-calendar');
+        }
+
+        function abrirFestivos() {
+            state.mode = "festivos"; selections = [];
+            document.getElementById('cal-title').innerText = "Editor de Festivos";
+            document.getElementById('op-stats-box').classList.add('hidden');
+            document.getElementById('logout-btn-2').classList.add('hidden');
+            document.getElementById('btn-back-admin').classList.remove('hidden');
+            mostrarVista('view-calendar');
+        }
+
+        function entrarAlCalAdmin(op) {
+            state.targetOp = op; state.mode = "normal"; selections = [];
+            document.getElementById('cal-title').innerText = "Operario: " + op.toUpperCase();
+            document.getElementById('op-stats-box').classList.add('hidden');
+            document.getElementById('logout-btn-2').classList.add('hidden');
+            document.getElementById('btn-back-admin').classList.remove('hidden');
+            mostrarVista('view-calendar');
+        }
+
+        function renderizar() {
+            const grid = document.getElementById('main-grid');
+            if (!grid || document.getElementById('view-calendar').classList.contains('hidden')) return;
+
+            const meses = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+            document.getElementById('mes-nombre').innerText = meses[state.month.getMonth()] + " " + state.month.getFullYear();
+
+            grid.innerHTML = '<div class="day-name">L</div><div class="day-name">M</div><div class="day-name">X</div><div class="day-name">J</div><div class="day-name">V</div><div class="day-name">S</div><div class="day-name">D</div>';
+            
+            let ini = new Date(state.month.getFullYear(), state.month.getMonth(), 1);
+            let fin = new Date(state.month.getFullYear(), state.month.getMonth() + 1, 0);
+            let offset = (ini.getDay() === 0) ? 6 : ini.getDay() - 1;
+            const hoy = new Date(); hoy.setHours(0,0,0,0);
+
+            if(state.rol === 'operario' && state.mode !== 'festivos') {
+                const con = Object.entries(dbVaca).filter(([k,v]) => k.startsWith(state.user + "_") && (v==='approved'||v==='pending')).length;
+                document.getElementById('dias-count').innerText = (dbCupos[state.user] || 26) - con - selections.length;
+            }
+
+            for (let i = 0; i < offset; i++) grid.innerHTML += '<div class="day empty"></div>';
+            for (let d = 1; d <= fin.getDate(); d++) {
+                const fObj = new Date(state.month.getFullYear(), state.month.getMonth(), d);
+                const fKey = getF(fObj);
+                const esSabado = (fObj.getDay() === 6); // Solo Sábados
+                const esFest = dbFestivos[fKey];
+                const esPasado = (fObj < hoy);
+
+                let cl = "day";
+                if (esSabado) cl += " blocked";
+                else if (esFest) cl += " holiday";
+                else if (esPasado && state.rol !== 'admin') cl += " past";
+
+                if (state.mode !== "festivos") {
+                    const status = dbVaca[`${state.targetOp}_${fKey}`];
+                    if (status) cl += " " + status;
+                }
+                
+                if (selections.includes(fKey)) cl += " selected";
+                grid.innerHTML += `<div class="${cl}" onclick="tocarDia('${fKey}', ${esSabado}, ${esFest}, ${esPasado})">${d}</div>`;
+            }
+        }
+
+        async function tocarDia(fKey, esSabado, esFest, esPasado) {
+            if (state.mode === "festivos") {
+                if (esSabado) return; // No se puede marcar festivo un sábado ya bloqueado
+                if (selections.includes(fKey)) selections = selections.filter(x => x !== fKey);
+                else selections.push(fKey);
+                document.getElementById('btn-save-festivos').classList.toggle('hidden', selections.length === 0);
+                renderizar();
+                return;
+            }
+
+            // Los domingos (getDay 0) ahora NO entran en este bloqueo
+            if (esSabado || esFest || (state.rol !== 'admin' && esPasado)) return;
+
+            const key = `${state.targetOp}_${fKey}`;
+            if (state.rol !== 'admin') {
+                const status = dbVaca[key];
+                if (status === 'approved' || status === 'pending') return;
+                if (selections.includes(fKey)) selections = selections.filter(x => x !== fKey);
+                else {
+                    const con = Object.entries(dbVaca).filter(([k,v]) => k.startsWith(state.user + "_") && (v==='approved'||v==='pending')).length;
+                    if (con + selections.length >= (dbCupos[state.user] || 26)) return;
+                    selections.push(fKey);
+                }
+                document.getElementById('btn-send').classList.toggle('hidden', selections.length === 0);
+            } else {
+                if (dbVaca[key] === 'pending') {
+                    if (selections.includes(fKey)) selections = selections.filter(x => x !== fKey);
+                    else selections.push(fKey);
+                    document.getElementById('admin-actions').classList.toggle('hidden', selections.length === 0);
+                }
+            }
+            renderizar();
+        }
+
+        async function guardarFestivosCloud() {
+            if(!confirm("¿Confirmas los cambios en festivos?")) return;
+            selections.forEach(f => {
+                if (dbFestivos[f]) delete dbFestivos[f];
+                else dbFestivos[f] = true;
+            });
+            selections = [];
+            document.getElementById('btn-save-festivos').classList.add('hidden');
+            await cloudSave();
+            renderizar();
+        }
+
+        function cambiarMes(n) {
+            state.month.setMonth(state.month.getMonth() + n);
+            selections = [];
+            document.getElementById('admin-actions').classList.add('hidden');
+            document.getElementById('btn-save-festivos').classList.add('hidden');
+            document.getElementById('btn-send').classList.add('hidden');
+            renderizar();
+        }
+
+        async function decidir(est) {
+            selections.forEach(f => { dbVaca[`${state.targetOp}_${f}`] = est; });
+            selections = []; await cloudSave(); renderizar();
+            document.getElementById('admin-actions').classList.add('hidden');
+        }
+
+        async function enviarSolicitud() {
+            selections.forEach(f => { dbVaca[`${state.user}_${f}`] = 'pending'; });
+            selections = []; await cloudSave(); renderizar();
+            document.getElementById('btn-send').classList.add('hidden');
+        }
+
+        function renderAdminList() {
+            const container = document.getElementById('list-container');
+            container.innerHTML = "<h3>Personal</h3>";
+            Object.keys(dbRoles).forEach(op => {
+                if(op === 'admin') return;
+                const pen = Object.entries(dbVaca).filter(([k,v]) => k.startsWith(op + "_") && v === 'pending').length;
+                container.innerHTML += `<div class="user-row" onclick="entrarAlCalAdmin('${op}')">${pen > 0 ? '<span class="dot-pending"></span>' : ''} ${op.toUpperCase()}</div>`;
+            });
+        }
+
+        function renderGestionUsuarios() {
+            const container = document.getElementById('manage-users-list'); container.innerHTML = "";
+            Object.keys(dbRoles).forEach(u => {
+                if (u === 'admin') return;
+                container.innerHTML += `<div style="display:flex; gap:5px; margin-bottom:5px">
+                    <input type="text" style="flex:2" value="${u}" onchange="renombrar('${u}', this.value)">
+                    <input type="number" style="flex:1" value="${dbCupos[u] || 26}" onchange="cambiarCupo('${u}', this.value)">
+                    <button style="width:40px; background:var(--danger)" onclick="eliminar('${u}')">🗑</button>
+                </div>`;
+            });
+        }
+
+        async function agregarUsuario() {
+            const n = document.getElementById('new-user-name').value.trim().toLowerCase();
+            if(!n || dbRoles[n] || n === 'admin') return;
+            dbRoles[n] = "operario"; dbPass[n] = "1234"; dbCupos[n] = 26;
+            document.getElementById('new-user-name').value = ""; await cloudSave(); renderGestionUsuarios();
+        }
+        async function cambiarCupo(u, c) { dbCupos[u] = parseInt(c); await cloudSave(); }
+        async function eliminar(u) { if(confirm(`¿Borrar a ${u}?`)) { delete dbRoles[u]; delete dbPass[u]; delete dbCupos[u]; await cloudSave(); renderGestionUsuarios(); } }
+        async function renombrar(old, n) {
+            n = n.trim().toLowerCase(); if(!n || dbRoles[n] || n === 'admin') return;
+            dbRoles[n] = dbRoles[old]; dbPass[n] = dbPass[old]; dbCupos[n] = dbCupos[old];
+            delete dbRoles[old]; delete dbPass[old]; delete dbCupos[old]; await cloudSave(); renderGestionUsuarios();
+        }
+        function toggleLoading(show, text = "") {
+            document.getElementById('loading').classList.toggle('hidden', !show);
+            document.getElementById('loading-text').innerText = text;
+        }
+    </script>
+</body>
+</html>
