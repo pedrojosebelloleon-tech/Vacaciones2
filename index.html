@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Vacaciones Pro v26 - Domingos Laborables</title>
+    <title>Vacaciones Pro v26</title>
     <style>
         :root {
             --primary: #2563eb; --bg: #f1f5f9; --white: #ffffff;
@@ -25,7 +25,6 @@
         .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
         .day { padding: 10px 0; background: #f8fafc; border-radius: 8px; cursor: pointer; font-size: 0.85rem; border: 1px solid #edf2f7; position: relative; }
         
-        /* BLOQUEOS: Solo Sábados y Festivos */
         .day.holiday { background: var(--holiday) !important; color: var(--holiday-text) !important; border: 1px solid #fed7aa !important; pointer-events: none !important; }
         .day.blocked { background: var(--blocked) !important; color: #94a3b8 !important; pointer-events: none !important; }
         .day.past { color: #cbd5e1; opacity: 0.6; pointer-events: none; }
@@ -41,7 +40,7 @@
         .cal-nav { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; background: #f8fafc; padding: 8px; border-radius: 10px; }
         .cal-nav button { width: auto; padding: 5px 15px; margin: 0; background: var(--gray); }
 
-        .user-row { display: flex; align-items: center; background: #fff; border: 1px solid #e2e8f0; padding: 12px; border-radius: 10px; margin-bottom: 8px; cursor: pointer; font-weight: 600; }
+        .user-row { display: flex; align-items: center; justify-content: space-between; background: #fff; border: 1px solid #e2e8f0; padding: 12px; border-radius: 10px; margin-bottom: 8px; cursor: pointer; font-weight: 600; }
         .dot-pending { width: 8px; height: 8px; background: var(--warning); border-radius: 50%; display: inline-block; margin-right: 8px; }
     </style>
 </head>
@@ -56,6 +55,9 @@
         <h2>Control Vacaciones</h2>
         <input type="text" id="login-user" placeholder="Usuario">
         <input type="password" id="login-pass" placeholder="Contraseña">
+        <label style="display:flex; align-items:center; gap:8px; font-size:0.8rem; margin: 5px 0;">
+            <input type="checkbox" id="remember-me" style="width:auto; margin:0;"> Mantener sesión iniciada
+        </label>
         <button onclick="intentarLogin()">Entrar</button>
     </div>
 
@@ -69,7 +71,7 @@
     </div>
 
     <div id="view-admin-users" class="card hidden">
-        <h3>Operarios y Cupos</h3>
+        <h3>Gestionar Operarios</h3>
         <div id="manage-users-list"></div>
         <div style="display:flex; gap:5px; margin-top:15px">
             <input type="text" id="new-user-name" placeholder="Nombre">
@@ -98,6 +100,12 @@
             <button style="background:var(--danger)" onclick="decidir('rejected')">Rechazar</button>
         </div>
 
+        <div id="profile-section" class="hidden" style="margin-top:20px; padding:15px; background:#f8fafc; border-radius:10px; border:1px solid #e2e8f0;">
+            <h4 style="margin:0 0 10px 0; font-size:0.9rem;">Cambiar mi contraseña</h4>
+            <input type="password" id="new-password" placeholder="Nueva clave" style="padding:8px; font-size:0.8rem;">
+            <button onclick="cambiarPassword()" style="background:var(--gray); padding:8px; font-size:0.8rem;">Actualizar clave</button>
+        </div>
+
         <button id="btn-save-festivos" class="hidden" onclick="guardarFestivosCloud()" style="background:var(--success); margin-top:15px">💾 GUARDAR FESTIVOS</button>
         <button id="btn-send" class="hidden" onclick="enviarSolicitud()" style="background:var(--warning); margin-top:15px">Enviar Solicitud</button>
         <button id="btn-back-admin" class="hidden" onclick="irALista()" style="background:var(--gray); margin-top:15px">Volver</button>
@@ -105,11 +113,21 @@
     </div>
 
     <script>
-        const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbwlqpcacAgNsHb97ESzwAJmpbuIaF6xkJhRv_JYAXldXuZuG4aSQnJO8r27jtsx4beC/exec";
+        const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbxyOgahVgGHjBuHqrGHQwTkI8c_chJEqK5opSV3l7mJOAZ3Yi7Org4wbN79Erj-lUfm/exec";
 
         let dbRoles = {}, dbPass = {}, dbVaca = {}, dbCupos = {}, dbFestivos = {};
         let state = { user: "", rol: "", targetOp: "", month: new Date(), mode: "normal" };
         let selections = [];
+
+        window.onload = async function() {
+            const savedU = localStorage.getItem('vac_user');
+            const savedP = localStorage.getItem('vac_pass');
+            if(savedU && savedP) {
+                document.getElementById('login-user').value = savedU;
+                document.getElementById('login-pass').value = savedP;
+                intentarLogin();
+            }
+        };
 
         function getF(dateObj) {
             return `${dateObj.getFullYear()}-${dateObj.getMonth() + 1}-${dateObj.getDate()}`;
@@ -142,18 +160,21 @@
             await cloudFetch();
             const u = document.getElementById('login-user').value.trim().toLowerCase();
             const p = document.getElementById('login-pass').value;
-            if (u === "admin" && String(p) === String(dbPass["admin"])) {
-                state.user = "admin"; state.rol = "admin"; irALista();
-            } else if (dbRoles[u] && String(p) === String(dbPass[u])) {
-                state.user = u; state.rol = "operario"; abrirCalendarioOp();
+            const rem = document.getElementById('remember-me').checked;
+
+            if ((u === "admin" && String(p) === String(dbPass["admin"])) || (dbRoles[u] && String(p) === String(dbPass[u]))) {
+                state.user = u;
+                state.rol = (u === "admin") ? "admin" : "operario";
+                if(rem) { localStorage.setItem('vac_user', u); localStorage.setItem('vac_pass', p); }
+                if(state.rol === "admin") irALista(); else abrirCalendarioOp();
             } else { alert("Acceso denegado."); }
         }
 
         function cerrarSesion() {
+            localStorage.removeItem('vac_user'); localStorage.removeItem('vac_pass');
             state = { user: "", rol: "", targetOp: "", month: new Date(), mode: "normal" };
             selections = [];
-            document.getElementById('login-user').value = "";
-            document.getElementById('login-pass').value = "";
+            document.getElementById('login-user').value = ""; document.getElementById('login-pass').value = "";
             document.querySelectorAll('.card').forEach(c => c.classList.add('hidden'));
             document.getElementById('view-login').classList.remove('hidden');
         }
@@ -170,6 +191,7 @@
             state.mode = "normal"; state.targetOp = state.user; selections = [];
             document.getElementById('cal-title').innerText = "Mis Vacaciones";
             document.getElementById('op-stats-box').classList.remove('hidden');
+            document.getElementById('profile-section').classList.remove('hidden');
             document.getElementById('logout-btn-2').classList.remove('hidden');
             document.getElementById('btn-back-admin').classList.add('hidden');
             mostrarVista('view-calendar');
@@ -179,6 +201,7 @@
             state.mode = "festivos"; selections = [];
             document.getElementById('cal-title').innerText = "Editor de Festivos";
             document.getElementById('op-stats-box').classList.add('hidden');
+            document.getElementById('profile-section').classList.add('hidden');
             document.getElementById('logout-btn-2').classList.add('hidden');
             document.getElementById('btn-back-admin').classList.remove('hidden');
             mostrarVista('view-calendar');
@@ -188,6 +211,7 @@
             state.targetOp = op; state.mode = "normal"; selections = [];
             document.getElementById('cal-title').innerText = "Operario: " + op.toUpperCase();
             document.getElementById('op-stats-box').classList.add('hidden');
+            document.getElementById('profile-section').classList.add('hidden');
             document.getElementById('logout-btn-2').classList.add('hidden');
             document.getElementById('btn-back-admin').classList.remove('hidden');
             mostrarVista('view-calendar');
@@ -196,12 +220,9 @@
         function renderizar() {
             const grid = document.getElementById('main-grid');
             if (!grid || document.getElementById('view-calendar').classList.contains('hidden')) return;
-
             const meses = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
             document.getElementById('mes-nombre').innerText = meses[state.month.getMonth()] + " " + state.month.getFullYear();
-
             grid.innerHTML = '<div class="day-name">L</div><div class="day-name">M</div><div class="day-name">X</div><div class="day-name">J</div><div class="day-name">V</div><div class="day-name">S</div><div class="day-name">D</div>';
-            
             let ini = new Date(state.month.getFullYear(), state.month.getMonth(), 1);
             let fin = new Date(state.month.getFullYear(), state.month.getMonth() + 1, 0);
             let offset = (ini.getDay() === 0) ? 6 : ini.getDay() - 1;
@@ -214,22 +235,19 @@
 
             for (let i = 0; i < offset; i++) grid.innerHTML += '<div class="day empty"></div>';
             for (let d = 1; d <= fin.getDate(); d++) {
+                const fKey = getF(new Date(state.month.getFullYear(), state.month.getMonth(), d));
                 const fObj = new Date(state.month.getFullYear(), state.month.getMonth(), d);
-                const fKey = getF(fObj);
-                const esSabado = (fObj.getDay() === 6); // Solo Sábados
+                const esSabado = (fObj.getDay() === 6);
                 const esFest = dbFestivos[fKey];
                 const esPasado = (fObj < hoy);
-
                 let cl = "day";
                 if (esSabado) cl += " blocked";
                 else if (esFest) cl += " holiday";
                 else if (esPasado && state.rol !== 'admin') cl += " past";
-
                 if (state.mode !== "festivos") {
                     const status = dbVaca[`${state.targetOp}_${fKey}`];
                     if (status) cl += " " + status;
                 }
-                
                 if (selections.includes(fKey)) cl += " selected";
                 grid.innerHTML += `<div class="${cl}" onclick="tocarDia('${fKey}', ${esSabado}, ${esFest}, ${esPasado})">${d}</div>`;
             }
@@ -237,21 +255,16 @@
 
         async function tocarDia(fKey, esSabado, esFest, esPasado) {
             if (state.mode === "festivos") {
-                if (esSabado) return; // No se puede marcar festivo un sábado ya bloqueado
+                if (esSabado) return;
                 if (selections.includes(fKey)) selections = selections.filter(x => x !== fKey);
                 else selections.push(fKey);
                 document.getElementById('btn-save-festivos').classList.toggle('hidden', selections.length === 0);
-                renderizar();
-                return;
+                renderizar(); return;
             }
-
-            // Los domingos (getDay 0) ahora NO entran en este bloqueo
             if (esSabado || esFest || (state.rol !== 'admin' && esPasado)) return;
-
             const key = `${state.targetOp}_${fKey}`;
             if (state.rol !== 'admin') {
-                const status = dbVaca[key];
-                if (status === 'approved' || status === 'pending') return;
+                if (dbVaca[key] === 'approved' || dbVaca[key] === 'pending') return;
                 if (selections.includes(fKey)) selections = selections.filter(x => x !== fKey);
                 else {
                     const con = Object.entries(dbVaca).filter(([k,v]) => k.startsWith(state.user + "_") && (v==='approved'||v==='pending')).length;
@@ -269,37 +282,13 @@
             renderizar();
         }
 
-        async function guardarFestivosCloud() {
-            if(!confirm("¿Confirmas los cambios en festivos?")) return;
-            selections.forEach(f => {
-                if (dbFestivos[f]) delete dbFestivos[f];
-                else dbFestivos[f] = true;
-            });
-            selections = [];
-            document.getElementById('btn-save-festivos').classList.add('hidden');
-            await cloudSave();
-            renderizar();
-        }
-
-        function cambiarMes(n) {
-            state.month.setMonth(state.month.getMonth() + n);
-            selections = [];
-            document.getElementById('admin-actions').classList.add('hidden');
-            document.getElementById('btn-save-festivos').classList.add('hidden');
-            document.getElementById('btn-send').classList.add('hidden');
-            renderizar();
-        }
-
-        async function decidir(est) {
-            selections.forEach(f => { dbVaca[`${state.targetOp}_${f}`] = est; });
-            selections = []; await cloudSave(); renderizar();
-            document.getElementById('admin-actions').classList.add('hidden');
-        }
-
-        async function enviarSolicitud() {
-            selections.forEach(f => { dbVaca[`${state.user}_${f}`] = 'pending'; });
-            selections = []; await cloudSave(); renderizar();
-            document.getElementById('btn-send').classList.add('hidden');
+        async function cambiarPassword() {
+            const newPass = document.getElementById('new-password').value;
+            if(newPass.length < 3) return alert("Muy corta");
+            toggleLoading(true, "Guardando clave...");
+            await fetch(WEB_APP_URL, { method: 'POST', body: JSON.stringify({ type: "CHANGE_PASSWORD", user: state.user, newPass: newPass }) });
+            alert("Listo!"); document.getElementById('new-password').value = "";
+            toggleLoading(false);
         }
 
         function renderAdminList() {
@@ -308,9 +297,23 @@
             Object.keys(dbRoles).forEach(op => {
                 if(op === 'admin') return;
                 const pen = Object.entries(dbVaca).filter(([k,v]) => k.startsWith(op + "_") && v === 'pending').length;
-                container.innerHTML += `<div class="user-row" onclick="entrarAlCalAdmin('${op}')">${pen > 0 ? '<span class="dot-pending"></span>' : ''} ${op.toUpperCase()}</div>`;
+                const row = document.createElement('div');
+                row.className = "user-row";
+                row.innerHTML = `
+                    <div onclick="entrarAlCalAdmin('${op}')" style="flex:1">
+                        ${pen > 0 ? '<span class="dot-pending"></span>' : ''} ${op.toUpperCase()}
+                    </div>
+                    <div style="display:flex; align-items:center; gap:5px;">
+                        <input type="number" value="${dbCupos[op] || 26}" 
+                            style="width:50px; padding:5px; margin:0; text-align:center;" 
+                            onclick="event.stopPropagation()" 
+                            onchange="actualizarCupoAdmin('${op}', this.value)">
+                    </div>`;
+                container.appendChild(row);
             });
         }
+
+        async function actualizarCupoAdmin(op, val) { dbCupos[op] = parseInt(val); await cloudSave(); }
 
         function renderGestionUsuarios() {
             const container = document.getElementById('manage-users-list'); container.innerHTML = "";
@@ -318,7 +321,6 @@
                 if (u === 'admin') return;
                 container.innerHTML += `<div style="display:flex; gap:5px; margin-bottom:5px">
                     <input type="text" style="flex:2" value="${u}" onchange="renombrar('${u}', this.value)">
-                    <input type="number" style="flex:1" value="${dbCupos[u] || 26}" onchange="cambiarCupo('${u}', this.value)">
                     <button style="width:40px; background:var(--danger)" onclick="eliminar('${u}')">🗑</button>
                 </div>`;
             });
@@ -330,17 +332,20 @@
             dbRoles[n] = "operario"; dbPass[n] = "1234"; dbCupos[n] = 26;
             document.getElementById('new-user-name').value = ""; await cloudSave(); renderGestionUsuarios();
         }
-        async function cambiarCupo(u, c) { dbCupos[u] = parseInt(c); await cloudSave(); }
         async function eliminar(u) { if(confirm(`¿Borrar a ${u}?`)) { delete dbRoles[u]; delete dbPass[u]; delete dbCupos[u]; await cloudSave(); renderGestionUsuarios(); } }
         async function renombrar(old, n) {
             n = n.trim().toLowerCase(); if(!n || dbRoles[n] || n === 'admin') return;
             dbRoles[n] = dbRoles[old]; dbPass[n] = dbPass[old]; dbCupos[n] = dbCupos[old];
             delete dbRoles[old]; delete dbPass[old]; delete dbCupos[old]; await cloudSave(); renderGestionUsuarios();
         }
-        function toggleLoading(show, text = "") {
-            document.getElementById('loading').classList.toggle('hidden', !show);
-            document.getElementById('loading-text').innerText = text;
+        function cambiarMes(n) { state.month.setMonth(state.month.getMonth() + n); selections = []; renderizar(); }
+        async function decidir(est) { selections.forEach(f => { dbVaca[`${state.targetOp}_${f}`] = est; }); selections = []; await cloudSave(); renderizar(); }
+        async function enviarSolicitud() { selections.forEach(f => { dbVaca[`${state.user}_${f}`] = 'pending'; }); selections = []; await cloudSave(); renderizar(); }
+        async function guardarFestivosCloud() {
+            selections.forEach(f => { if (dbFestivos[f]) delete dbFestivos[f]; else dbFestivos[f] = true; });
+            selections = []; await cloudSave(); renderizar();
         }
+        function toggleLoading(s, t = "") { document.getElementById('loading').classList.toggle('hidden', !s); document.getElementById('loading-text').innerText = t; }
     </script>
 </body>
 </html>
